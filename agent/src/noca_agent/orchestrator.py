@@ -242,7 +242,7 @@ class Orchestrator:
         except ServiceError:
             self.target = {}
 
-    async def resume(self, task_id):
+    async def resume(self, task_id, *, approve_tools: bool | None = None, unattended: bool = False):
         state = self.store.read_task(task_id)
         checkpoint = state["checkpoint"]
         if state["status"] in {"succeeded", "failed", "stopped"}:
@@ -266,19 +266,22 @@ class Orchestrator:
                                       if n is not None), default=None)
             self.step_limit = min(self.step_limit, checkpoint["step_limit"])
             self.substep_limit = min(self.substep_limit, checkpoint.get("substep_limit", self.substep_limit))
-            self.approve_tools = checkpoint["approve_tools"]
+            self.unattended = bool(self.unattended or unattended or checkpoint.get("unattended", False))
+            self.approve_tools = True if approve_tools is True else checkpoint["approve_tools"]
             self.in_flight = list(checkpoint["in_flight"])
             self.recovery = checkpoint.get("recovery")
             self.reviewed_interruptions = list(checkpoint.get("reviewed_interruptions", []))
             self.unattended_recoveries = checkpoint.get("unattended_recoveries", 0)
-            self.require_reapproval = checkpoint.get("require_reapproval", False)
+            self.require_reapproval = False if approve_tools is True else checkpoint.get("require_reapproval", False)
             # The correction bound is per plan, not per run, or each resume would renew it.
             self.assessment_feedback = checkpoint.get("assessment_feedback")
             self.assessment_corrections = checkpoint.get("assessment_corrections", 0)
             self.evidence_recovery_used = checkpoint.get("evidence_recovery_used", False)
             self.step_definitions = checkpoint.get("step_definitions") or {
                 s.id: s.model_dump(exclude={"reuse"}) for s in (self.plan.steps if self.plan else [])}
-            if self.require_reapproval:
+            if approve_tools is True:
+                self.approval_required = lambda tool, args: False
+            elif self.require_reapproval:
                 self.approval_required = needs_approval
             self.clients.browser_session_id = checkpoint["browser_session_id"]
             self.results = {r["step_id"]: self.store.latest_result(task_id, r["step_id"]) for r in state["steps"]}
@@ -543,7 +546,7 @@ class Orchestrator:
         checkpoint = {name: getattr(self, name) for name in (
             "requirements", "responses", "attempted", "replan_reason", "needs_plan",
             "plan_generation", "request_plans", "target", "request_limit", "step_limit", "substep_limit", "approve_tools",
-            "recovery", "reviewed_interruptions", "require_reapproval", "unattended_recoveries",
+            "recovery", "reviewed_interruptions", "require_reapproval", "unattended", "unattended_recoveries",
             "assessment_feedback", "assessment_corrections", "evidence_recovery_used", "step_definitions")}
         checkpoint["recovery_version"] = 1
         checkpoint["configuration"] = self._configuration()
@@ -1059,21 +1062,40 @@ class Orchestrator:
             raise
 
 
-async def run_task(settings, task_id, query, mode, *, approval_required, approve_tools=False):
+async def run_task(settings, task_id, query, mode, *, approval_required, approve_tools=False, unattended=False):
     store = Store(settings.state_dir, create=True)
     async with ServiceClients(settings) as clients:
-        runner = Orchestrator(settings, store, clients, approval_required=approval_required, approve_tools=approve_tools)
+        runner = Orchestrator(
+            settings,
+            store,
+            clients,
+            approval_required=approval_required,
+            approve_tools=approve_tools,
+            unattended=unattended,
+        )
         return await runner.run(task_id, query, mode)
 
 
-async def resume_task(settings, task_id):
+async def resume_task(settings, task_id, *, approve_tools=False, unattended=False):
     store = Store(settings.state_dir)
     state = store.read_task(task_id)
-    approve_tools = bool((state["checkpoint"] or {}).get("approve_tools"))
+    checkpoint = state["checkpoint"] or {}
+    effective_approve = True if approve_tools else bool(checkpoint.get("approve_tools"))
+    effective_unattended = bool(unattended or checkpoint.get("unattended", False))
     async with ServiceClients(settings) as clients:
-        runner = Orchestrator(settings, store, clients, approve_tools=approve_tools,
-                              approval_required=lambda tool, args: not approve_tools and needs_approval(tool, args))
-        return await runner.resume(task_id)
+        runner = Orchestrator(
+            settings,
+            store,
+            clients,
+            approve_tools=effective_approve,
+            approval_required=lambda tool, args: not effective_approve and needs_approval(tool, args),
+            unattended=effective_unattended,
+        )
+        return await runner.resume(
+            task_id,
+            approve_tools=True if approve_tools else None,
+            unattended=effective_unattended,
+        )
 
 
 async def control_task(store, task_id, kind, *, settings=None):

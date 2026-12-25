@@ -44,6 +44,7 @@ type Client struct {
 	ModelProfiles  map[string]string
 	ModelOverrides sandboxcfg.ModelOverrides
 	ApproveTools   bool
+	Unattended     bool
 	MCPBroker      *mcpbroker.Client
 	// Capabilities are scoped to this client's sandbox targets, not package versions.
 	nativeMCPSupport *sync.Map
@@ -109,9 +110,9 @@ func (c *Client) Start(ctx context.Context, target, taskID, query, runsDir strin
 		if c.AgentRuntime != sandboxpkg.RuntimeNative {
 			return fmt.Errorf("--approve-tools requires the native agent runtime")
 		}
-		if query == "" {
-			return fmt.Errorf("--approve-tools applies only to new tasks; omit it on resume to retain the saved approval policy")
-		}
+	}
+	if c.Unattended && c.AgentRuntime != sandboxpkg.RuntimeNative {
+		return fmt.Errorf("--unattended requires the native agent runtime")
 	}
 	if err := c.validateRuntime(); err != nil {
 		return err
