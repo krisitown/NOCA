@@ -445,9 +445,16 @@ class BrowserUseUtil(BaseModel):
                 return BrowserOpsResult(output=f"Navigated to {url}")
             except Exception as e:
                 logger.error(f"Error navigating to URL: {e}")
+                msg = str(e)
+                if msg.startswith("Navigation failed: net::") or "net::ERR_" in msg:
+                    # Chrome answered: the page did not load, and its error page is in the tab.
+                    reason = msg.removeprefix("Navigation failed: ")
+                    if "net::ERR_ABORTED" in reason:
+                        reason += " (note: Chrome also reports ERR_ABORTED when a URL triggers a file download)"
+                    return BrowserOpsResult(output=f"The page did not load: {reason} ({url})")
                 # Chrome refusing the URL itself is a client error, not a service failure.
-                invalid = "Cannot navigate to invalid URL" in str(e)
-                return BrowserOpsResult(status_code=422 if invalid else 500, error=str(e))
+                invalid = "Cannot navigate to invalid URL" in msg
+                return BrowserOpsResult(status_code=422 if invalid else 500, error=msg)
 
     async def go_back(self) -> BrowserOpsResult:
         async with self.lock:
@@ -1163,6 +1170,8 @@ class BrowserUseUtil(BaseModel):
                 return BrowserOpsResult(output=f"Scrolled to text: {text}")
 
             except Exception as e:
+                if "text not found" in str(e).lower():
+                    return BrowserOpsResult(output=f"Text not found on this page: {text}")
                 return BrowserOpsResult(error=str(e))
 
     async def create_new_tab(self, url: Optional[str] = None) -> BrowserOpsResult:
@@ -1259,6 +1268,7 @@ class BrowserUseUtil(BaseModel):
 
                 if not target_found:
                     return BrowserOpsResult(
+                        status_code=404,
                         error=f"Tab with target_id {target_id} not found. Available tabs: {[tab.target_id for tab in available_tabs]}"
                     )
 
@@ -1323,6 +1333,7 @@ class BrowserUseUtil(BaseModel):
                 )
                 if not target_exists:
                     return BrowserOpsResult(
+                        status_code=404,
                         error=f"Tab with target_id {target_id} not found. Available tabs: {[tab.target_id for tab in available_tabs]}"
                     )
 

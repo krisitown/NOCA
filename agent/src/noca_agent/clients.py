@@ -164,6 +164,25 @@ class ServiceClients:
                                 "Correct the action arguments using the tool schema and service capabilities.")
                     raise ModelRetry(f"Computer Interaction rejected the request: {code}. {guidance}")
                 raise ServiceError(f"service_http_{response.status_code}", uncertain=False)
+        if mutating and service in ("browser", "terminal") and response.status_code in (400, 404, 422):
+            # Pre-dispatch client rejections (missing element/tab/option/directory/operation)
+            # allow the model to correct its arguments without stopping the task.
+            try:
+                detail = response.json()["detail"]
+            except (ValueError, KeyError, TypeError):
+                detail = None
+            if detail == "Session not found":
+                raise ServiceError(f"service_http_{response.status_code}", uncertain=False)
+            if isinstance(detail, list):
+                detail = "; ".join(
+                    f"{'.'.join(map(str, d.get('loc', ())[1:]))}: {d.get('msg')}"
+                    for d in detail
+                    if isinstance(d, dict)
+                )
+            raise ModelRetry(
+                f"The {service} service did not carry out this call: "
+                f"{str(detail or response.status_code)[:300]}"
+            )
         if not 200 <= response.status_code < 300:
             # A failed server response is not proof that a submitted action did not happen.
             raise ServiceError(f"service_http_{response.status_code}", uncertain=mutating) from None

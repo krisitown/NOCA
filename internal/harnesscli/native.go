@@ -356,8 +356,13 @@ func (c *Client) nativeStartArgs(ctx context.Context, target, taskID, query, run
 	}
 	if query != "" {
 		argv = append(argv, "run", taskIDFlag, taskID, "--query", query, "--mode", "sequential")
-		if c.AgentRuntime == sandboxpkg.RuntimeNative && c.ApproveTools {
-			argv = append(argv, "--approve-tools")
+		if c.AgentRuntime == sandboxpkg.RuntimeNative {
+			if c.ApproveTools {
+				argv = append(argv, "--approve-tools")
+			}
+			if c.Unattended {
+				argv = append(argv, "--unattended")
+			}
 		}
 		return argv, 0, nil
 	}
@@ -365,7 +370,16 @@ func (c *Client) nativeStartArgs(ctx context.Context, target, taskID, query, run
 	if err != nil {
 		return nil, 0, err
 	}
-	return append(argv, "resume", taskIDFlag, taskID), after, nil
+	resumeArgs := append(argv, "resume", taskIDFlag, taskID)
+	if c.AgentRuntime == sandboxpkg.RuntimeNative {
+		if c.ApproveTools {
+			resumeArgs = append(resumeArgs, "--approve-tools")
+		}
+		if c.Unattended {
+			resumeArgs = append(resumeArgs, "--unattended")
+		}
+	}
+	return resumeArgs, after, nil
 }
 
 func (c *Client) nativeResumeCursor(ctx context.Context, target, taskID, runsDir string, before json.RawMessage) (int, error) {

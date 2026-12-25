@@ -34,6 +34,7 @@ var taskRunsDir = harnesscli.DefaultRunsDir
 const (
 	afterFlagName        = "after"
 	approveToolsFlagName = "approve-tools"
+	unattendedFlagName   = "unattended"
 	limitFlagName        = "limit"
 	modelConfigFlagName  = "model-config"
 	listTargetUse        = "list <target>"
@@ -251,7 +252,8 @@ func init() {
 	taskStartCmd.Flags().String("query", "", "Task description for a brand-new task (required for new tasks, omit for resume)")
 	taskStartCmd.Flags().String(modelConfigFlagName, "", "Save model compatibility overrides from a local TOML file for this and future tasks (requires --query)")
 	_ = taskStartCmd.MarkFlagFilename(modelConfigFlagName, "toml")
-	taskStartCmd.Flags().Bool(approveToolsFlagName, false, "Pre-approve tools for a new native-agent task; unavailable for Codex, which runs without approval prompts by default")
+	taskStartCmd.Flags().Bool(approveToolsFlagName, false, "Pre-approve tools for a native-agent task (also re-authorizes tools on resume); unavailable for Codex, which runs without approval prompts by default")
+	taskStartCmd.Flags().Bool(unattendedFlagName, false, "Allow bounded unattended recovery without pausing for human recovery input (native runtime only)")
 
 	for _, command := range []*cobra.Command{
 		taskPauseCmd,
@@ -367,12 +369,16 @@ func runTaskStart(cmd *cobra.Command, target string) error {
 	if client.AgentRuntime == sandboxpkg.RuntimeCodex && cmd.Flags().Changed(approveToolsFlagName) {
 		return fmt.Errorf("--approve-tools cannot be used with a Codex sandbox: Codex tools are approved by default (no approval prompts); omit the flag")
 	}
+	if client.AgentRuntime == sandboxpkg.RuntimeCodex && cmd.Flags().Changed(unattendedFlagName) {
+		return fmt.Errorf("--unattended requires the native agent runtime")
+	}
 	if err := ensureLinkedTarget(target); err != nil {
 		return err
 	}
 	taskID := mustGetString(cmd, taskIDFlagName)
 	query := mustGetString(cmd, "query")
 	client.ApproveTools, _ = cmd.Flags().GetBool(approveToolsFlagName)
+	client.Unattended, _ = cmd.Flags().GetBool(unattendedFlagName)
 	if client.AgentRuntime == sandboxpkg.RuntimeNative {
 		profiles, err := taskModelProfiles()
 		if err != nil {

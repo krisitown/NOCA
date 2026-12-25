@@ -69,9 +69,8 @@ func testStartApprovalArgs(t *testing.T, runtime string, approve bool) {
 	}
 }
 
-func TestApproveToolsRejectsResumeAndOtherRuntimesBeforeExecution(t *testing.T) {
+func TestApproveToolsRejectsNonNativeRuntimesAndAllowsResume(t *testing.T) {
 	for _, tc := range []struct{ runtime, query, message string }{
-		{sandboxpkg.RuntimeNative, "", "only to new tasks"},
 		{sandboxpkg.RuntimeCodex, "", "cannot be used with a Codex sandbox"},
 		{sandboxpkg.RuntimeCodex, "write a file", "cannot be used with a Codex sandbox"},
 		{"unsupported", "write a file", "native agent runtime"},
@@ -84,6 +83,36 @@ func TestApproveToolsRejectsResumeAndOtherRuntimesBeforeExecution(t *testing.T) 
 		if err := client.Start(t.Context(), "sbx", "t1", tc.query, ""); err == nil || !strings.Contains(err.Error(), tc.message) {
 			t.Fatalf("expected %q, got %v", tc.message, err)
 		}
+	}
+
+	// Verify --approve-tools and --unattended are forwarded on native resume.
+	client := &Client{AgentRuntime: sandboxpkg.RuntimeNative, ApproveTools: true, Unattended: true,
+		Runtime: nativeTestRunner(func(args []string) (openshell.Result, error) {
+			command, _ := nativeTestCommand(args)
+			switch command {
+			case "status":
+				return nativeResponse(`{"status":"awaiting_input","query":"original query"}`), nil
+			case "events":
+				return nativeResponse(`{"events":[{"seq":5,"kind":"progress","data":{}}]}`), nil
+			default:
+				t.Fatalf("unexpected command %v", args)
+				return openshell.Result{}, nil
+			}
+		})}
+	args, after, err := client.nativeStartArgs(t.Context(), "sbx", "t1", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after != 5 {
+		t.Fatalf("expected cursor 5, got %d", after)
+	}
+	hasApprove, hasUnattended := false, false
+	for _, arg := range args {
+		hasApprove = hasApprove || arg == "--approve-tools"
+		hasUnattended = hasUnattended || arg == "--unattended"
+	}
+	if !hasApprove || !hasUnattended {
+		t.Fatalf("expected both --approve-tools and --unattended on resume, got %v", args)
 	}
 }
 

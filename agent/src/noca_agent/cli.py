@@ -109,7 +109,8 @@ def build_parser() -> argparse.ArgumentParser:
     launch.add_argument("--operation", required=True, choices=("run", "resume", "mcp-check"))
     launch.add_argument("--task-id", required=True, type=identifier)
     launch.add_argument("--query", type=nonblank)
-    launch.add_argument("--approve-tools", action="store_true", help="Authorize tools for a new protected task")
+    launch.add_argument("--approve-tools", action="store_true", help="Authorize tools for a protected task")
+    launch.add_argument("--unattended", action="store_true", help="Allow bounded unattended recovery without pausing for human recovery input")
     launch.add_argument("--server", type=identifier)
     lite_start = commands.add_parser("lite-start", help="Start a Lite session for direct service requests", allow_abbrev=False)
     lite_start.add_argument("--session-id", type=identifier, help="Session identifier; generated when omitted")
@@ -136,6 +137,10 @@ def build_parser() -> argparse.ArgumentParser:
             command.add_argument("--query", required=True, type=nonblank)
             command.add_argument("--mode", required=True, choices=("sequential", "parallel"))
             command.add_argument("--approve-tools", action="store_true", help="Authorize profile tool execution for this run; otherwise actions defer for approval")
+            command.add_argument("--unattended", action="store_true", help="Allow bounded unattended recovery without pausing for human recovery input")
+        elif name == "resume":
+            command.add_argument("--approve-tools", action="store_true", help="Re-authorize profile tool execution when resuming a task")
+            command.add_argument("--unattended", action="store_true", help="Allow bounded unattended recovery when resuming a task")
         elif name == "events":
             command.add_argument("--after", type=nonnegative, default=0, help="Exclusive event sequence cursor")
             command.add_argument("--limit", type=event_limit, default=100, metavar="1..1000")
@@ -295,7 +300,12 @@ def main(argv: list[str] | None = None) -> int:
                 data = Store(settings.state_dir).respond(task_id, args.request_id, response)
             elif args.command == "resume":
                 from noca_agent.orchestrator import resume_task
-                data = asyncio.run(resume_task(settings, task_id))
+                data = asyncio.run(resume_task(
+                    settings,
+                    task_id,
+                    approve_tools=args.approve_tools,
+                    unattended=args.unattended,
+                ))
             elif args.command == "replan":
                 data = Store(settings.state_dir).queue_control(
                     task_id, "replan-" + uuid4().hex, "replan", {"message": args.message})
@@ -307,6 +317,7 @@ def main(argv: list[str] | None = None) -> int:
                     approval_required=lambda tool, arguments: not args.approve_tools
                     and needs_approval(tool, arguments),
                     approve_tools=args.approve_tools,
+                    unattended=args.unattended,
                 ))
             emit(args.command, task_id, data=data)
             return 0

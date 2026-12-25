@@ -78,7 +78,6 @@ class ClientTests(unittest.IsolatedAsyncioTestCase):
     async def test_main_ax_browser_rejections_preserve_session_without_retry(self):
         await self.clients.browser("init")
         for command, kwargs, status in [
-            ("select_dropdown", {"index": 3, "option_index": "99"}, 422),
             ("navigate", {"url": "https://example.com"}, 409),
             ("new_tab", {"url": "https://example.com"}, 409),
         ]:
@@ -92,6 +91,25 @@ class ClientTests(unittest.IsolatedAsyncioTestCase):
                 self.assertNotIn("private", str(caught.exception))
                 self.assertEqual(len(self.requests), before + 1)
                 self.assertEqual(self.clients.browser_session_id, "session-1")
+
+    async def test_pre_dispatch_browser_and_terminal_4xx_raise_model_retry(self):
+        from pydantic_ai import ModelRetry
+        await self.clients.browser("init")
+        for tool, command, kwargs, status, detail in [
+            (self.clients.browser, "click", {"index": 99}, 404, "Element 99 not found"),
+            (self.clients.browser, "select_dropdown", {"index": 3, "option_index": "99"}, 422, "Option 99 not found"),
+            (self.clients.terminal, "set_cwd", {"working_directory": "/missing"}, 400, "Invalid directory"),
+        ]:
+            with self.subTest(command=command):
+                self.status, self.response = status, {"detail": detail}
+                with self.assertRaises(ModelRetry) as caught:
+                    await tool(command, **kwargs)
+                self.assertIn(detail, str(caught.exception))
+        # Session not found stays a non-uncertain ServiceError
+        self.status, self.response = 404, {"detail": "Session not found"}
+        with self.assertRaises(ServiceError) as caught:
+            await self.clients.browser("click", index=1)
+        self.assertEqual((caught.exception.code, caught.exception.uncertain), ("service_http_404", False))
 
     async def test_terminal_retains_exit_code_operation_and_cwd(self):
         self.response = {
